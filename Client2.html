@@ -1,0 +1,127 @@
+<script>
+let questions = [];
+let answers = {};
+let student = {};
+let teacherPin = '';
+
+function showPage(page) {
+  ['student-page','quiz-page','result-page','teacher-page'].forEach(id => document.getElementById(id).classList.add('hidden'));
+  document.getElementById(page === 'teacher' ? 'teacher-page' : 'student-page').classList.remove('hidden');
+  document.getElementById('tab-student').classList.toggle('active', page !== 'teacher');
+  document.getElementById('tab-teacher').classList.toggle('active', page === 'teacher');
+  if (page === 'student') document.getElementById('student-page').classList.remove('hidden');
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+
+function toast(message) {
+  const el = document.getElementById('toast');
+  el.textContent = message; el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+function startQuiz(event) {
+  event.preventDefault();
+  student = {
+    name: document.getElementById('student-name').value.trim(),
+    code: document.getElementById('student-code').value.trim(),
+    className: document.getElementById('student-class').value
+  };
+  if (!student.name || !student.code) return toast('Lengkapi identitas terlebih dahulu.');
+  google.script.run.withSuccessHandler(data => {
+    questions = data; answers = {};
+    renderQuestions();
+    document.getElementById('student-page').classList.add('hidden');
+    document.getElementById('quiz-page').classList.remove('hidden');
+    document.getElementById('quiz-student').textContent = student.name + ' • ' + student.className;
+    window.scrollTo({top:0,behavior:'smooth'});
+  }).withFailureHandler(err => toast(err.message || 'Soal gagal dimuat.')).getQuestions();
+}
+
+function renderQuestions() {
+  const root = document.getElementById('question-list');
+  root.innerHTML = '';
+  questions.forEach((q,index) => {
+    const card = document.createElement('article');
+    card.className = 'question-card';
+    const top = document.createElement('div'); top.className = 'question-top';
+    top.innerHTML = '<span class="question-no">PERTANYAAN '+String(index+1).padStart(2,'0')+'</span><span class="topic-pill"></span>';
+    top.querySelector('.topic-pill').textContent = q.topic;
+    const title = document.createElement('h3'); title.textContent = q.question;
+    const options = document.createElement('div'); options.className = 'options';
+    q.options.forEach((option,i) => {
+      const btn = document.createElement('button'); btn.type='button'; btn.className='option';
+      btn.innerHTML = '<span class="option-letter">'+String.fromCharCode(65+i)+'</span><span></span>';
+      btn.querySelectorAll('span')[1].textContent = option;
+      btn.addEventListener('click', () => {
+        answers[q.id] = i;
+        options.querySelectorAll('.option').forEach(x=>x.classList.remove('selected'));
+        btn.classList.add('selected'); updateProgress();
+      });
+      options.appendChild(btn);
+    });
+    card.append(top,title,options); root.appendChild(card);
+  });
+  updateProgress();
+}
+
+function updateProgress() {
+  const count = Object.keys(answers).length;
+  document.getElementById('progress-count').textContent = count + '/' + questions.length;
+  document.getElementById('progress-fill').style.width = (count/questions.length*100)+'%';
+  document.getElementById('unanswered-note').textContent = (questions.length-count) ? (questions.length-count)+' soal belum dijawab.' : 'Semua soal sudah dijawab. Periksa kembali sebelum mengirim.';
+}
+
+function submitQuiz() {
+  if (Object.keys(answers).length !== questions.length) return toast('Masih ada soal yang belum dijawab.');
+  if (!confirm('Kirim jawaban sekarang?')) return;
+  google.script.run.withSuccessHandler(result => {
+    document.getElementById('quiz-page').classList.add('hidden');
+    document.getElementById('result-page').classList.remove('hidden');
+    document.getElementById('result-score').textContent = result.score;
+    document.getElementById('result-correct').textContent = result.correct;
+    document.getElementById('result-total').textContent = result.total;
+    window.scrollTo({top:0,behavior:'smooth'});
+  }).withFailureHandler(err => toast(err.message || 'Jawaban belum berhasil dikirim.'))
+    .submitAssessment({name:student.name,code:student.code,className:student.className,answers});
+}
+
+function teacherLogin(event) {
+  event.preventDefault();
+  teacherPin = document.getElementById('teacher-pin').value;
+  google.script.run.withSuccessHandler(result => {
+    if (!result.ok) return toast('PIN guru tidak sesuai.');
+    document.getElementById('teacher-login').classList.add('hidden');
+    document.getElementById('teacher-dashboard').classList.remove('hidden');
+    loadDashboard();
+  }).withFailureHandler(err => toast(err.message || 'Tidak dapat masuk.')).verifyTeacherPin(teacherPin);
+}
+
+function loadDashboard() {
+  google.script.run.withSuccessHandler(renderDashboard)
+    .withFailureHandler(err => toast(err.message || 'Data gagal dimuat.')).getDashboard(teacherPin);
+}
+
+function renderDashboard(data) {
+  document.getElementById('stat-total').textContent = data.total;
+  document.getElementById('stat-average').textContent = data.average;
+  document.getElementById('stat-highest').textContent = data.highest;
+  document.getElementById('stat-lowest').textContent = data.lowest;
+  const chart = document.getElementById('distribution-chart'); chart.innerHTML='';
+  const max = Math.max(1,...data.distribution.map(x=>x.count));
+  data.distribution.forEach(item => {
+    const col=document.createElement('div'); col.className='bar-item';
+    const val=document.createElement('div'); val.className='bar-value'; val.textContent=item.count;
+    const track=document.createElement('div'); track.className='bar-track';
+    const fill=document.createElement('div'); fill.className='bar-fill'; fill.style.height=(item.count/max*100)+'%';
+    const label=document.createElement('div'); label.className='bar-label'; label.textContent=item.label;
+    track.appendChild(fill); col.append(val,track,label); chart.appendChild(col);
+  });
+  const body=document.getElementById('student-rows'); body.innerHTML='';
+  if (!data.students.length) { body.innerHTML='<tr><td colspan="6" class="empty-cell">Belum ada data peserta.</td></tr>'; return; }
+  data.students.forEach(s => {
+    const tr=document.createElement('tr');
+    [s.date,s.code,s.name,s.className,s.correct+'/15',s.score].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td);});
+    body.appendChild(tr);
+  });
+}
+</script>
